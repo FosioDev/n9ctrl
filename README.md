@@ -37,7 +37,7 @@ settings from a Linux terminal without pairing the headset to a phone.
 - System settings: auto power-off, voice prompts, Smart Talk and battery status.
 - The TUI picks up changes made with the headset buttons or the phone app
   within seconds.
-- Shell completion for bash, zsh, fish and PowerShell.
+- Shell completion for bash, zsh and fish.
 
 `eq_bass` is the **low-volume dynamic EQ** toggle. It is not the custom 10-band
 equalizer; custom EQ is not supported.
@@ -192,7 +192,7 @@ import behavior.
 
 ### Shell completion
 
-Cobra generates completion scripts for bash, zsh, fish and PowerShell:
+Cobra generates completion scripts for bash, zsh and fish:
 
 ```bash
 # bash
