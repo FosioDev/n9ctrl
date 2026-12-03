@@ -134,9 +134,7 @@ func (m tuiModel) renderHeader() string {
 	}
 
 	gap := m.width - lipgloss.Width(left) - lipgloss.Width(right)
-	if gap < 1 {
-		gap = 1
-	}
+	gap = max(gap, 1)
 	return left + strings.Repeat(" ", gap) + right
 }
 
@@ -154,12 +152,8 @@ func (m tuiModel) renderList() string {
 	}
 
 	start := m.offset
-	if start < 0 {
-		start = 0
-	}
-	if start > len(m.rows) {
-		start = len(m.rows)
-	}
+	start = max(start, 0)
+	start = min(start, len(m.rows))
 	end := min(len(m.rows), start+height)
 
 	lines := make([]string, 0, height)
@@ -309,8 +303,8 @@ func (m tuiModel) renderStatusLine() string {
 				return styleMuted.Render(truncatePlain(row.label+" is read-only", m.width))
 			}
 			text := truncatePlain("enter to choose • "+tuiSettingTitle(row.key)+": "+tuiPickerHint(row.key), m.width)
-			if strings.HasPrefix(text, "enter") {
-				return styleKey.Render("enter") + styleMuted.Render(strings.TrimPrefix(text, "enter"))
+			if rest, ok := strings.CutPrefix(text, "enter"); ok {
+				return styleKey.Render("enter") + styleMuted.Render(rest)
 			}
 			return styleMuted.Render(text)
 		}
@@ -367,12 +361,8 @@ func (m tuiModel) renderPickerOverlay() string {
 	contentWidth := m.modalContentWidth()
 	height := m.pickerHeight()
 	start := p.offset
-	if start < 0 {
-		start = 0
-	}
-	if start > len(p.options) {
-		start = len(p.options)
-	}
+	start = max(start, 0)
+	start = min(start, len(p.options))
 	end := min(len(p.options), start+height)
 
 	current, hasCurrent := tuiCurrentValue(p.key, m.state)

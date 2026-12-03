@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -657,9 +658,7 @@ func (m *tuiModel) openResult(title, text string) {
 
 func (m *tuiModel) resizeInput() {
 	width := m.modalContentWidth()
-	if width < 10 {
-		width = 10
-	}
+	width = max(width, 10)
 	m.input.Width = width
 }
 
@@ -719,7 +718,7 @@ func (m *tuiModel) moveCursorToFirst() {
 }
 
 func (m *tuiModel) moveCursorToLast() {
-	for i := len(m.rows) - 1; i >= 0; i-- {
+	for i := range slices.Backward(m.rows) {
 		if !m.rows[i].header {
 			m.cursor = i
 			m.clampOffset()

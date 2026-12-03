@@ -2,6 +2,7 @@ package cli
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -150,17 +151,8 @@ func TestCompletionForSetValues(t *testing.T) {
 		t.Fatalf("directive = %d, want %d", directive, cobra.ShellCompDirectiveNoFileComp)
 	}
 	for _, want := range []string{"music", "movie", "game", "1", "2", "3"} {
-		if !contains(values, want) {
+		if !slices.Contains(values, want) {
 			t.Fatalf("completion values %v do not contain %q", values, want)
 		}
 	}
-}
-
-func contains(values []string, want string) bool {
-	for _, v := range values {
-		if v == want {
-			return true
-		}
-	}
-	return false
 }
