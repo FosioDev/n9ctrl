@@ -37,6 +37,17 @@ const (
 
 	// 62, 63, 64, idk
 	reportSize = 62
+
+	// openSettleDelay gives the dongle a moment after opening before the first
+	// command is sent.
+	openSettleDelay = 800 * time.Millisecond
+)
+
+var (
+	// ErrNoDongle means the hidraw device is not open.
+	ErrNoDongle = errors.New("no dongle")
+	// ErrNoResponse means the dongle is open but the headset did not answer.
+	ErrNoResponse = errors.New("no response from headset")
 )
 
 var Modes = map[string]int{
@@ -122,6 +133,7 @@ type getDef struct {
 	rid       uint16
 	payload   []byte
 	translate func(f []byte) map[string]any
+	keys      []string
 }
 
 func ltVoice(f []byte) map[string]any {
@@ -208,27 +220,49 @@ func ltAMBLevel(f []byte) map[string]any {
 }
 
 var gets = []getDef{
-	{0x0E17, []byte{0x03, 0x02}, ltAdapt},
-	{0x0E26, []byte{0, 13, 0, 0}, ltAutoComp},
-	{0x0901, []byte{0x05, 0x00}, ltANCLevel},
-	{0x0901, []byte{0x07, 0x00}, ltAMBLevel},
-	{0x2C83, []byte{0x13, 0x00}, ltVoice},
-	{0x2C83, []byte{0x01, 0x00}, ltAutoOff},
-	{0x0013, nil, ltPair("audio3d", "on", "type")},
-	{0x0014, nil, ltOne("safesound")},
-	{0x0053, nil, ltOne("chat_opt")},
-	{0x0051, nil, ltOne("limiter")},
-	{0x0058, nil, ltOne("eq_bass")},
-	{0x0060, nil, ltPair("smart_talk", "on", "latency")},
-	{0x0075, nil, ltOne("hires")},
-	{0x0064, nil, ltOne("mic_gain")},
-	{0x0037, nil, ltPair("balance", "on", "level")},
-	{0x0055, nil, ltOne("source")},
-	{0x0901, []byte{0x01, 0x00}, ltVP},
+	{rid: 0x0E17, payload: []byte{0x03, 0x02}, translate: ltAdapt, keys: []string{"anc_adapt"}},
+	{rid: 0x0E26, payload: []byte{0, 13, 0, 0}, translate: ltAutoComp, keys: []string{"auto_comp"}},
+	{rid: 0x0901, payload: []byte{0x05, 0x00}, translate: ltANCLevel, keys: []string{"anc_level"}},
+	{rid: 0x0901, payload: []byte{0x07, 0x00}, translate: ltAMBLevel, keys: []string{"amb_level"}},
+	{rid: 0x2C83, payload: []byte{0x13, 0x00}, translate: ltVoice, keys: []string{"mic_effect", "sound_effect", "audio_mode"}},
+	{rid: 0x2C83, payload: []byte{0x01, 0x00}, translate: ltAutoOff, keys: []string{"auto_off"}},
+	{rid: 0x0013, translate: ltPair("audio3d", "on", "type"), keys: []string{"audio3d"}},
+	{rid: 0x0014, translate: ltOne("safesound"), keys: []string{"safesound"}},
+	{rid: 0x0053, translate: ltOne("chat_opt"), keys: []string{"chat_opt"}},
+	{rid: 0x0051, translate: ltOne("limiter"), keys: []string{"limiter"}},
+	{rid: 0x0058, translate: ltOne("eq_bass"), keys: []string{"eq_bass"}},
+	{rid: 0x0060, translate: ltPair("smart_talk", "on", "latency"), keys: []string{"smart_talk"}},
+	{rid: 0x0075, translate: ltOne("hires"), keys: []string{"hires"}},
+	{rid: 0x0064, translate: ltOne("mic_gain"), keys: []string{"mic_gain"}},
+	{rid: 0x0037, translate: ltPair("balance", "on", "level"), keys: []string{"balance"}},
+	{rid: 0x0055, translate: ltOne("source"), keys: []string{"source"}},
+	{rid: 0x0901, payload: []byte{0x01, 0x00}, translate: ltVP, keys: []string{"voice_prompt"}},
+}
+
+var getByKey = make(map[string]int, len(gets))
+
+func init() {
+	for i := range gets {
+		for _, key := range gets[i].keys {
+			getByKey[key] = i
+		}
+	}
 }
 
 func ok0(f []byte) bool {
 	return len(f) >= 7 && f[6] == 0
+}
+
+// ok0OrOne covers commands that use 1 as an additional success status.
+// 0x0E06 uses 1 for accepted mode/level writes.
+func ok0OrOne(f []byte) bool {
+	return len(f) >= 7 && (f[6] == 0 || f[6] == 1)
+}
+
+// ok0OrNoChange accepts status 2, which 0x2C82 returns when the requested
+// value is already active (the write is a no-op).
+func ok0OrNoChange(f []byte) bool {
+	return len(f) >= 7 && (f[6] == 0 || f[6] == 2)
 }
 
 func okVP(f []byte) bool {
@@ -240,6 +274,18 @@ type setSpec struct {
 	payload []byte
 	check   func([]byte) bool
 }
+
+// VerifyMode controls how much is read back after a write.
+type VerifyMode int
+
+const (
+	// VerifyNone trusts the headset acknowledgement and updates the local cache.
+	VerifyNone VerifyMode = iota
+	// VerifyResource reads back only the resource that was changed.
+	VerifyResource
+	// VerifyAll refreshes every resource after the write.
+	VerifyAll
+)
 
 type setBuilder func(v any, current any) (setSpec, error)
 
@@ -308,11 +354,11 @@ var sets = map[string]setBuilder{
 	},
 	"anc_level": func(v, _ any) (setSpec, error) {
 		n, err := asInt(v)
-		return setSpec{0x0E06, append([]byte{0, 30}, u16le(n)...), ok0}, err
+		return setSpec{0x0E06, append([]byte{0, 30}, u16le(n)...), ok0OrOne}, err
 	},
 	"amb_level": func(v, _ any) (setSpec, error) {
 		n, err := asInt(v)
-		return setSpec{0x0E06, append([]byte{0, 30}, u16le(n)...), ok0}, err
+		return setSpec{0x0E06, append([]byte{0, 30}, u16le(n)...), ok0OrOne}, err
 	},
 	"balance": func(v, _ any) (setSpec, error) {
 		m, err := asMap(v)
@@ -328,15 +374,15 @@ var sets = map[string]setBuilder{
 	},
 	"sound_effect": func(v, _ any) (setSpec, error) {
 		n, err := asInt(v)
-		return setSpec{0x2C82, []byte{19, 0, byte(n)}, ok0}, err
+		return setSpec{0x2C82, []byte{19, 0, byte(n)}, ok0OrNoChange}, err
 	},
 	"mic_effect": func(v, _ any) (setSpec, error) {
 		n, err := asInt(v)
-		return setSpec{0x2C82, []byte{19, 0, byte(n)}, ok0}, err
+		return setSpec{0x2C82, []byte{19, 0, byte(n)}, ok0OrNoChange}, err
 	},
 	"audio_mode": func(v, _ any) (setSpec, error) {
 		n, err := asInt(v)
-		return setSpec{0x2C82, []byte{19, 0, byte(n)}, ok0}, err
+		return setSpec{0x2C82, []byte{19, 0, byte(n)}, ok0OrNoChange}, err
 	},
 	"auto_off": func(v, _ any) (setSpec, error) {
 		m, err := asMap(v)
@@ -348,7 +394,7 @@ var sets = map[string]setBuilder{
 			return setSpec{}, err
 		}
 		mins, err := asInt(m["min"])
-		return setSpec{0x2C82, append([]byte{1, 0, on, 0}, u16le(mins*60)...), ok0}, err
+		return setSpec{0x2C82, append([]byte{1, 0, on, 0}, u16le(mins*60)...), ok0OrNoChange}, err
 	},
 	"audio3d": func(v, _ any) (setSpec, error) {
 		m, err := asMap(v)
@@ -417,13 +463,15 @@ type listener struct {
 type N9 struct {
 	onChange func(State)
 	log      *slog.Logger
+	watch    bool
 
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	ioMu sync.Mutex
-	fd   int // -1 when disconnected
+	openMu sync.Mutex
+	ioMu   sync.Mutex
+	fd     int // -1 when disconnected
 
 	cmdMu sync.Mutex
 
@@ -448,7 +496,21 @@ type N9 struct {
 	recTimer *time.Timer
 }
 
+// Options controls optional background behaviour.
+type Options struct {
+	// Watch enables the background watcher that opens the dongle, polls
+	// mode/battery and keeps the full resource cache fresh. Disable it for
+	// one-shot CLI operations that use explicit reads.
+	Watch bool
+}
+
+// New creates a stateful controller with the background watcher enabled.
 func New(onChange func(State), logger *slog.Logger) *N9 {
+	return NewWithOptions(onChange, logger, Options{Watch: true})
+}
+
+// NewWithOptions creates a controller with the given background options.
+func NewWithOptions(onChange func(State), logger *slog.Logger, opts Options) *N9 {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -456,6 +518,7 @@ func New(onChange func(State), logger *slog.Logger) *N9 {
 	n := &N9{
 		onChange:  onChange,
 		log:       logger,
+		watch:     opts.Watch,
 		ctx:       ctx,
 		cancel:    cancel,
 		fd:        -1,
@@ -465,9 +528,12 @@ func New(onChange func(State), logger *slog.Logger) *N9 {
 		pending:   make(map[uint16]int),
 		wakeCh:    make(chan struct{}, 1),
 	}
-	n.wg.Add(2)
+	n.wg.Add(1)
 	go n.reader()
-	go n.watcher()
+	if opts.Watch {
+		n.wg.Add(1)
+		go n.watcher()
+	}
 	return n
 }
 
@@ -570,6 +636,43 @@ func (n *N9) hasDev() bool {
 	n.ioMu.Lock()
 	defer n.ioMu.Unlock()
 	return n.fd >= 0
+}
+
+// Open finds and opens the USB dongle without starting the background watcher.
+// It is intended for one-shot operations created with Options{Watch: false}.
+func (n *N9) Open(ctx context.Context) error {
+	path, opened, err := n.openDevice()
+	if err != nil {
+		return err
+	}
+	if !opened {
+		return nil
+	}
+
+	n.log.Info("dongle connected", "path", path)
+	n.publish(func(s *State) { s.Dongle = true })
+	if !sleepCtx(ctx, openSettleDelay) {
+		n.closeDev()
+		return ctx.Err()
+	}
+	return nil
+}
+
+func (n *N9) openDevice() (path string, opened bool, err error) {
+	n.openMu.Lock()
+	defer n.openMu.Unlock()
+
+	if n.hasDev() {
+		return "", false, nil
+	}
+	fd, path, err := findAndOpen()
+	if err != nil {
+		return "", false, err
+	}
+	n.ioMu.Lock()
+	n.fd = fd
+	n.ioMu.Unlock()
+	return path, true, nil
 }
 
 func (n *N9) closeDev() {
@@ -686,7 +789,7 @@ func (n *N9) getInputReport(reportID byte, length int) ([]byte, error) {
 	n.ioMu.Lock()
 	defer n.ioMu.Unlock()
 	if n.fd < 0 {
-		return nil, errors.New("no dongle")
+		return nil, ErrNoDongle
 	}
 
 	r1, _, errno := syscall.Syscall(
@@ -712,7 +815,7 @@ func (n *N9) send(target byte, pkt []byte) error {
 	n.ioMu.Lock()
 	defer n.ioMu.Unlock()
 	if n.fd < 0 {
-		return errors.New("no dongle")
+		return ErrNoDongle
 	}
 	_, err := syscall.Write(n.fd, rep)
 	return err
@@ -931,6 +1034,62 @@ func (n *N9) ReadMode() *string {
 	return nil
 }
 
+// ReadResource reads and publishes only the resource needed for key. Grouped
+// responses (for example audio_mode/mic_effect/sound_effect) update all fields
+// returned by the headset, but still only one command is sent.
+func (n *N9) ReadResource(key string) (any, error) {
+	key = strings.ToLower(strings.TrimSpace(key))
+
+	switch key {
+	case "battery":
+		b := n.ReadBattery()
+		if b == nil {
+			return nil, ErrNoResponse
+		}
+		n.publish(func(s *State) {
+			s.Headset = true
+			s.Battery = b
+		})
+		return *b, nil
+	case "mode":
+		mode := n.ReadMode()
+		if mode == nil {
+			return nil, ErrNoResponse
+		}
+		n.publish(func(s *State) {
+			s.Headset = true
+			s.Mode = mode
+			now := time.Now().Format("15:04")
+			s.Updated = &now
+		})
+		return *mode, nil
+	}
+
+	idx, ok := getByKey[key]
+	if !ok {
+		return nil, fmt.Errorf("unknown resource %q", key)
+	}
+	g := gets[idx]
+	f := n.Request(Race(g.rid, g.payload), g.rid, nil, 1500*time.Millisecond, 2)
+	if f == nil {
+		return nil, ErrNoResponse
+	}
+	updates := g.translate(f)
+	if len(updates) == 0 {
+		return nil, fmt.Errorf("%s is not available in the current state", key)
+	}
+
+	n.publish(func(s *State) {
+		s.Headset = true
+		maps.Copy(s.Rec, updates)
+	})
+	value, ok := updates[key]
+	if !ok {
+		return nil, fmt.Errorf("response for %s did not contain the requested value", key)
+	}
+	return value, nil
+}
+
 func (n *N9) SetMode(mode string) (bool, error) {
 	var pkt []byte
 	switch mode {
@@ -944,7 +1103,7 @@ func (n *N9) SetMode(mode string) (bool, error) {
 		return false, fmt.Errorf("unknown mode %q", mode)
 	}
 	f := n.Request(pkt, 0x0E06, nil, 2500*time.Millisecond, 2)
-	ok := len(f) >= 7 && f[6] == 0
+	ok := ok0OrOne(f)
 	n.log.Info("set_mode", "mode", mode, "resp", hexsOrNone(f))
 	if ok {
 		m := mode
@@ -953,11 +1112,13 @@ func (n *N9) SetMode(mode string) (bool, error) {
 			s.Mode = &m
 		})
 	}
-	time.AfterFunc(800*time.Millisecond, func() {
-		if n.ctx.Err() == nil {
-			n.Update(false)
-		}
-	})
+	if ok && n.watch {
+		time.AfterFunc(800*time.Millisecond, func() {
+			if n.ctx.Err() == nil {
+				n.Update(false)
+			}
+		})
+	}
 	return ok, nil
 }
 
@@ -983,11 +1144,34 @@ func (n *N9) ReadResources() {
 	}
 }
 
+// SetResource writes a setting and verifies only the affected resource by
+// default. Use SetResourceWithVerify for a different verification policy.
 func (n *N9) SetResource(key string, value any) (bool, error) {
+	return n.SetResourceWithVerify(key, value, VerifyResource)
+}
+
+// SetResourceWithVerify writes a setting and applies the requested read-back
+// policy. Source changes can drop the dongle link and Hi-Res reboots the
+// headset, so those always trust the acknowledgement and only update the cache.
+func (n *N9) SetResourceWithVerify(key string, value any, verify VerifyMode) (bool, error) {
 	build, ok := sets[key]
 	if !ok || !n.hasDev() {
 		return false, nil
 	}
+
+	// The headset applies 0x0E06 00 1E <level> to the currently active
+	// filter, so a level can only be written while its filter is active.
+	if key == "anc_level" || key == "amb_level" {
+		want := "anc"
+		if key == "amb_level" {
+			want = "ambient"
+		}
+		mode := n.State().Mode
+		if mode == nil || *mode != want {
+			return false, fmt.Errorf("%s can only be set when mode is %s", key, want)
+		}
+	}
+
 	cur := n.State().Rec[key]
 	if curMap, ok1 := cur.(map[string]any); ok1 {
 		if valMap, ok2 := value.(map[string]any); ok2 {
@@ -1003,24 +1187,81 @@ func (n *N9) SetResource(key string, value any) (bool, error) {
 	}
 	f := n.Request(Race(spec.rid, spec.payload), spec.rid, nil, 2500*time.Millisecond, 1)
 	ok = f != nil && spec.check(f)
-	n.log.Info("set_resource", "key", key, "val", value, "resp", hexsOrNone(f))
-
-	if key == "source" {
-		if ok {
-			src, _ := asInt(value)
-			n.publish(func(s *State) {
-				s.Rec["source"] = src
-			})
-		}
-		return ok, nil
+	n.log.Info("set_resource", "key", key, "val", value, "verify", verify, "resp", hexsOrNone(f))
+	if !ok {
+		return false, nil
 	}
 
-	n.ReadResources()
-	newVal := n.State().Rec[key]
-	if ok && newVal != nil {
-		ok = matchResourceValue(key, value, newVal)
+	// Changing the source can drop the dongle link and changing Hi-Res
+	// reboots the headset, so don't try to read anything back afterwards.
+	if key == "source" || key == "hires" {
+		n.publishResource(key, value)
+		return true, nil
+	}
+
+	switch verify {
+	case VerifyNone:
+		n.publishResource(key, value)
+	case VerifyResource:
+		got, err := n.ReadResource(key)
+		if err != nil {
+			n.log.Warn("set verification failed", "key", key, "err", err)
+			break
+		}
+		ok = matchResourceValue(key, value, got)
+	case VerifyAll:
+		n.ReadResources()
+		newVal := n.State().Rec[key]
+		if newVal != nil {
+			ok = matchResourceValue(key, value, newVal)
+		}
 	}
 	return ok, nil
+}
+
+func (n *N9) publishResource(key string, value any) {
+	value = normalizeResourceValue(key, value)
+	n.publish(func(s *State) {
+		s.Headset = true
+		if curMap, ok1 := s.Rec[key].(map[string]any); ok1 {
+			if valMap, ok2 := value.(map[string]any); ok2 {
+				merged := maps.Clone(curMap)
+				maps.Copy(merged, valMap)
+				s.Rec[key] = merged
+				return
+			}
+		}
+		s.Rec[key] = value
+	})
+}
+
+func normalizeResourceValue(key string, value any) any {
+	if m, ok := value.(map[string]any); ok {
+		out := maps.Clone(m)
+		if on, err := asBoolByte(out["on"]); err == nil {
+			out["on"] = int(on)
+		}
+		for _, sub := range []string{"level", "type", "min", "latency"} {
+			if v, exists := out[sub]; exists {
+				if v, err := asInt(v); err == nil {
+					out[sub] = v
+				}
+			}
+		}
+		return out
+	}
+
+	switch key {
+	case "anc_adapt", "auto_comp", "hires", "eq_bass", "safesound", "limiter", "chat_opt", "voice_prompt":
+		if b, err := asBoolByte(value); err == nil {
+			return int(b)
+		}
+	default:
+		if n, err := asInt(value); err == nil {
+			return n
+		}
+	}
+	return value
 }
 
 func matchResourceValue(key string, want, got any) bool {
@@ -1089,17 +1330,16 @@ func (n *N9) watcher() {
 
 	for n.ctx.Err() == nil {
 		if !n.hasDev() {
-			fd, path, err := findAndOpen()
+			path, opened, err := n.openDevice()
 			if err == nil {
-				n.ioMu.Lock()
-				n.fd = fd
-				n.ioMu.Unlock()
-				n.log.Info("dongle connected", "path", path)
-				n.publish(func(s *State) { s.Dongle = true })
-				if !sleepCtx(n.ctx, 800*time.Millisecond) {
-					return
+				if opened {
+					n.log.Info("dongle connected", "path", path)
+					n.publish(func(s *State) { s.Dongle = true })
+					if !sleepCtx(n.ctx, openSettleDelay) {
+						return
+					}
+					lastBat = time.Time{}
 				}
-				lastBat = time.Time{}
 			} else {
 				if !errors.Is(err, os.ErrNotExist) {
 					n.log.Warn("dongle open failed (check udev permissions)", "err", err)

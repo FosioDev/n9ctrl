@@ -51,7 +51,7 @@ All values were verified by setting, reading back and restoring.
 | Low-volume dynamic EQ | `0x0058` | `0x0059` `<0/1>` | as above |
 | Max volume limit (Safe Sound) | `0x0014` | `0x0015` `<0/1>` | |
 | Sound level optimizer (call mode) | `0x0051` | `0x0050` `<0/1>` | |
-| Audio profile / call sound / call voice | `0x2C83` `13 00` → `f[11]` profile, `f[10]` sound, `f[9]` voice | `0x2C82` `13 00 <value>` | profile 8 entertainment, 9 call; sound 5 natural, 6 treble+, 7 bass+; voice 1 natural, 2 powerful, 3 bright |
+| Audio profile / call sound / call voice | `0x2C83` `13 00` → `f[11]` profile, `f[10]` sound, `f[9]` voice | `0x2C82` `13 00 <value>` | one shared value range: `0–3` voice (`0` off/default, 1 natural, 2 powerful, 3 bright), `4–7` sound (`4` off/default, 5 natural, 6 treble+, 7 bass+), `8–9` profile (8 entertainment, 9 call) |
 | EQ preset index | `0x0901` `00 00` → `f[9]` | `0x0900` `00 00 <index>` | tentative, not in the app yet; index 0 = EQ off |
 
 ### System and voice
