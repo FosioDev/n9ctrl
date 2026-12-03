@@ -28,7 +28,7 @@ scriptable access to the same settings.
 | `n9ctrl set <key> <value...> [-y]` | Change one setting. `-y` / `--yes` skips the Hi-Res reboot prompt. |
 | `n9ctrl export [file]` | Save settings as JSON. Prints to stdout when no file is given. |
 | `n9ctrl import [--dry-run] [--allow-reboot] <file>` | Restore settings from a JSON backup. |
-| `n9ctrl completion <shell>` | Generate shell completion for bash, zsh, fish or PowerShell. |
+| `n9ctrl completion <shell>` | Generate shell completion for bash, zsh or fish. |
 | `n9ctrl --help` | Show command help. |
 | `n9ctrl <command> --help` | Show help for one command. |
 
@@ -249,13 +249,12 @@ restart the headset.
 
 ## Shell completion
 
-Cobra provides completion for bash, zsh, fish and PowerShell:
+Cobra provides completion for bash, zsh and fish:
 
 ```bash
 n9ctrl completion bash
 n9ctrl completion zsh
 n9ctrl completion fish
-n9ctrl completion powershell
 ```
 
 See the [README](../README.md) for installation examples.
