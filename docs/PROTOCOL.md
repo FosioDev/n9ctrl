@@ -65,13 +65,31 @@ All values were verified by setting, reading back and restoring.
 | Chat optimizer | `0x0053` | `0x0052` `<0/1>` | not shown in the official app |
 | Audio source | `0x0055` | — | read only in N9Ctrl (switching would drop the dongle link) |
 
+## N9 Hybrid wear notifications over the USB dongle
+
+With USB audio active, this N9 emitted two unsolicited headset frames on input
+report 0x07. Reading only the hidraw interrupt stream missed both. These are
+observations from one headset, with noise control off. The source query continued
+to return the dongle throughout both transitions.
+
+| Action | Complete frame |
+| --- | --- |
+| Headphones removed | `05 5d 08 00 01 09 05 00 00 00 cc 34` |
+| Headphones put on | `05 5d 08 00 01 09 05 00 00 00 f8 ec` |
+
+The local desktop service `n9ctrl-wear.service` maps these two exact frames to
+MPRIS Pause and Play. Voice prompts can stay off. The listener yields the HID
+input channel to open N9Ctrl panels and CLI commands, which also forward wear
+events. The service remembers the player and track it paused and checks them
+before resuming.
+
 ## Not implemented (yet)
 
 - **Custom 10-band EQ** — the official app computes filter coefficients with a native library
   and writes them to the headset's non-volatile memory.
 - **Gesture mapping** (left button cycle: ANC / Ambient / Off) — stored as a key map in NVKEY
   `0xF2D6`; read via `0x0A0C`, written via `0x0A0D`.
-- **Auto play/pause, Smart Audio & Video** — Bluetooth-only features in the official app.
+- **Official app Auto play/pause setting and Smart Audio & Video** — Bluetooth-only features in the official app. The local USB wear listener above implements playback control on the host.
 - Microphone gain (`0x0064`/`0x0065`) — writes are acknowledged but have no effect.
 
 ## Safety
