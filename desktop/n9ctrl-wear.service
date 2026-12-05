@@ -1,0 +1,12 @@
+[Unit]
+Description=AKG N9 Hybrid automatic media pause and resume
+PartOf=graphical-session.target
+
+[Service]
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+ExecStart=/usr/bin/env n9ctrl auto-pause run
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

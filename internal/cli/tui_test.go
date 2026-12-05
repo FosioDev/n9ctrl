@@ -22,6 +22,10 @@ func TestBuildTUIRowsCoversAllSettings(t *testing.T) {
 			t.Errorf("key %q appears %d times in the TUI, want 1", key, seen[key])
 		}
 	}
+	if seen[wearKey] != 1 {
+		t.Fatalf("want exactly one desktop auto-pause row")
+	}
+	delete(seen, wearKey)
 	if len(seen) != len(settingOrder) {
 		t.Errorf("TUI has %d settings, want %d", len(seen), len(settingOrder))
 	}

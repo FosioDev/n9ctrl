@@ -48,6 +48,8 @@ below for non-interactive CLI operations.`,
 	root.AddCommand(
 		newStatusCmd(),
 		newBatteryCmd(),
+		newWearListenerCmd(),
+		newAutoPauseCmd(),
 		newModeCmd(),
 		newSourceCmd(),
 		newGetCmd(),

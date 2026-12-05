@@ -48,6 +48,7 @@ type tuiRow struct {
 }
 
 var tuiSettingLabels = map[string]string{
+	wearKey:        "Auto-pause and resume",
 	"battery":      "Battery",
 	"mode":         "Noise mode",
 	"source":       "Audio source",
@@ -79,7 +80,7 @@ var tuiGroups = []struct {
 	{"Noise control", []string{"mode", "anc_level", "amb_level", "anc_adapt", "auto_comp", "balance"}},
 	{"Audio", []string{"hires", "audio3d", "eq_bass", "safesound", "limiter", "audio_mode", "sound_effect"}},
 	{"Microphone & calls", []string{"mic_effect", "mic_gain", "chat_opt", "smart_talk"}},
-	{"System", []string{"voice_prompt", "auto_off"}},
+	{"System", []string{wearKey, "voice_prompt", "auto_off"}},
 }
 
 func buildTUIRows() []tuiRow {
@@ -203,6 +204,8 @@ func (m tuiModel) labelWidth() int {
 
 func (m tuiModel) valueFor(key string) (string, bool) {
 	switch key {
+	case wearKey:
+		return m.wear.label(), true
 	case "battery":
 		if m.state.Battery == nil {
 			return "—", false
@@ -239,6 +242,15 @@ func (m tuiModel) styledValue(key, value string, available bool) string {
 	}
 
 	switch key {
+	case wearKey:
+		switch value {
+		case "on":
+			return styleSuccess.Render(value)
+		case "off":
+			return styleMuted.Render(value)
+		default:
+			return styleWarning.Render(value)
+		}
 	case "battery":
 		n, _ := strconv.Atoi(strings.TrimSuffix(value, "%"))
 		switch {
@@ -298,6 +310,9 @@ func (m tuiModel) renderStatusLine() string {
 	}
 
 	if row, ok := m.selectedSetting(); ok {
+		if row.key == wearKey {
+			return styleMuted.Render(truncatePlain(m.wear.hint(), m.width))
+		}
 		if def, ok := knownSetting(row.key); ok {
 			if def.readOnly {
 				return styleMuted.Render(truncatePlain(row.label+" is read-only", m.width))
@@ -365,7 +380,7 @@ func (m tuiModel) renderPickerOverlay() string {
 	start = min(start, len(p.options))
 	end := min(len(p.options), start+height)
 
-	current, hasCurrent := tuiCurrentValue(p.key, m.state)
+	current, hasCurrent := m.currentValue(p.key)
 	lines := make([]string, 0, height)
 	for i := start; i < end; i++ {
 		option := p.options[i]

@@ -42,6 +42,9 @@ settings from a Linux terminal without pairing the headset to a phone.
 `eq_bass` is the **low-volume dynamic EQ** toggle. It is not the custom 10-band
 equalizer; custom EQ is not supported.
 
+The optional desktop auto-pause service pauses music when you take off the
+headphones and resumes it when you put them back on. See [Auto-pause](#auto-pause).
+
 ## Requirements
 
 - Linux kernel 5.11 or newer for `HIDIOCGINPUT`.
@@ -130,6 +133,44 @@ Then install the udev rule from [`udev/70-akg-n9.rules`](udev/70-akg-n9.rules)
 and replug the dongle.
 
 ## Usage
+
+### Auto-pause
+
+Play audio through the N9 Hybrid USB dongle with an MPRIS-compatible player.
+The listener pauses players that are playing when you remove the headphones.
+When you put them back on, it resumes only those same players if they are still
+paused on the same track. A player that was already paused stays paused.
+Voice prompts can be off.
+
+Install this build of `n9ctrl` first. The listener also needs Python 3 and
+`dbus-python` (`python3-dbus` on Ubuntu/Debian). To try it from a terminal in
+your desktop session:
+
+```bash
+n9ctrl auto-pause run
+```
+
+Press Ctrl+C to stop the foreground listener. For automatic start at graphical
+login on a systemd desktop, install the provided user unit from this checkout:
+
+```bash
+install -Dm644 desktop/n9ctrl-wear.service ~/.config/systemd/user/n9ctrl-wear.service
+systemctl --user daemon-reload
+```
+
+Open `n9ctrl` and select **System → Auto-pause and resume**. Press **Space**
+to toggle it, or press **Enter** to choose **On** or **Off**. Turning it on
+starts the listener immediately and at future logins. You can also use
+`n9ctrl auto-pause on` and `n9ctrl auto-pause status` from the command line.
+
+The unit looks for `n9ctrl` in `~/.local/bin`, `/usr/local/bin`, or the system
+path specified in the unit. Use `n9ctrl auto-pause off` to stop it and disable
+autostart. To see the wear events and player actions, run
+`journalctl --user -u n9ctrl-wear.service -f -o cat`.
+
+The two USB reports were verified on one N9 Hybrid with noise control off.
+Other firmware versions and noise modes still need confirmation. See the
+[USB observations](docs/PROTOCOL.md#n9-hybrid-wear-notifications-over-the-usb-dongle).
 
 ### TUI
 

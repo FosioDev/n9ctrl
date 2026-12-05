@@ -464,6 +464,7 @@ type N9 struct {
 	onChange func(State)
 	log      *slog.Logger
 	watch    bool
+	passive  bool
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -477,8 +478,6 @@ type N9 struct {
 
 	stateMu sync.Mutex
 	state   State
-
-	bufs map[byte][]byte
 
 	listMu     sync.Mutex
 	nextListID uint64
@@ -502,6 +501,8 @@ type Options struct {
 	// mode/battery and keeps the full resource cache fresh. Disable it for
 	// one-shot CLI operations that use explicit reads.
 	Watch bool
+	// Passive reads unsolicited reports only while no regular controller is open.
+	Passive bool
 }
 
 // New creates a stateful controller with the background watcher enabled.
@@ -519,11 +520,11 @@ func NewWithOptions(onChange func(State), logger *slog.Logger, opts Options) *N9
 		onChange:  onChange,
 		log:       logger,
 		watch:     opts.Watch,
+		passive:   opts.Passive,
 		ctx:       ctx,
 		cancel:    cancel,
 		fd:        -1,
 		state:     State{Rec: map[string]any{}},
-		bufs:      make(map[byte][]byte),
 		listeners: make(map[uint64]*listener),
 		pending:   make(map[uint16]int),
 		wakeCh:    make(chan struct{}, 1),
@@ -665,7 +666,7 @@ func (n *N9) openDevice() (path string, opened bool, err error) {
 	if n.hasDev() {
 		return "", false, nil
 	}
-	fd, path, err := findAndOpen()
+	fd, path, err := findAndOpen(n.passive)
 	if err != nil {
 		return "", false, err
 	}
@@ -682,13 +683,12 @@ func (n *N9) closeDev() {
 		_ = syscall.Close(n.fd)
 		n.fd = -1
 	}
-	clear(n.bufs)
 }
 
 // ---------------------------------------------------------------- Linux hidraw discovery & IO
 
 // findAndOpen searches /sys/class/hidraw/hidraw* for VID/PID and Usage Page 0xFF13.
-func findAndOpen() (int, string, error) {
+func findAndOpen(passive bool) (int, string, error) {
 	entries, err := filepath.Glob("/sys/class/hidraw/hidraw*")
 	if err != nil {
 		return -1, "", err
@@ -711,6 +711,12 @@ func findAndOpen() (int, string, error) {
 		if err != nil {
 			lastErr = fmt.Errorf("open %s: %w", devPath, err)
 			continue
+		}
+		if !passive {
+			if err := syscall.Flock(fd, syscall.LOCK_SH); err != nil {
+				syscall.Close(fd)
+				return -1, "", err
+			}
 		}
 		return fd, devPath, nil
 	}
@@ -792,6 +798,16 @@ func (n *N9) getInputReport(reportID byte, length int) ([]byte, error) {
 		return nil, ErrNoDongle
 	}
 
+	if n.passive {
+		err := syscall.Flock(n.fd, syscall.LOCK_EX|syscall.LOCK_NB)
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		defer syscall.Flock(n.fd, syscall.LOCK_UN)
+	}
 	r1, _, errno := syscall.Syscall(
 		syscall.SYS_IOCTL,
 		uintptr(n.fd),
@@ -825,6 +841,7 @@ func (n *N9) send(target byte, pkt []byte) error {
 
 func (n *N9) reader() {
 	defer n.wg.Done()
+	bufs := make(map[byte][]byte)
 	for n.ctx.Err() == nil {
 		if !n.hasDev() {
 			if !sleepCtx(n.ctx, 200*time.Millisecond) {
@@ -834,6 +851,7 @@ func (n *N9) reader() {
 		}
 		r, err := n.getInputReport(0x07, reportSize)
 		if err != nil {
+			clear(bufs)
 			n.log.Warn("dongle disappeared", "err", err)
 			n.closeDev()
 			n.publish(func(s *State) {
@@ -846,9 +864,13 @@ func (n *N9) reader() {
 		if len(r) >= 3 && r[1] > 0 {
 			target := r[2]
 			end := min(3+int(r[1]), len(r))
-			n.bufs[target] = n.split(target, append(n.bufs[target], r[3:end]...))
+			bufs[target] = n.split(target, append(bufs[target], r[3:end]...))
 		} else {
-			if !sleepCtx(n.ctx, 30*time.Millisecond) {
+			delay := 30 * time.Millisecond
+			if n.passive {
+				delay = 150 * time.Millisecond
+			}
+			if !sleepCtx(n.ctx, delay) {
 				return
 			}
 		}
@@ -887,6 +909,13 @@ func (n *N9) split(target byte, buf []byte) []byte {
 }
 
 func (n *N9) onFrame(target byte, f []byte) {
+	if event := wearEvent(target, f); event != "" {
+		notifyWear(event)
+		return
+	}
+	if n.passive {
+		return
+	}
 	rid := uint16(f[4]) | (uint16(f[5]) << 8)
 
 	n.listMu.Lock()
