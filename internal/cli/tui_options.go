@@ -23,6 +23,11 @@ type tuiPicker struct {
 
 func tuiOptionsFor(key string, st core.State) []tuiPickerOption {
 	switch key {
+	case wearKey:
+		return []tuiPickerOption{
+			{label: "Off", detail: "leave playback as it is", value: false},
+			{label: "On", detail: "pause on removal and resume on wear", value: true},
+		}
 	case "mode":
 		return []tuiPickerOption{
 			{label: "ANC", detail: "active noise cancelling", value: "anc"},
@@ -206,6 +211,8 @@ func tuiBoolDetail(key string) string {
 
 func tuiPickerHint(key string) string {
 	switch key {
+	case wearKey:
+		return "Control playback on this computer."
 	case "mode":
 		return "Choose the active noise-control mode."
 	case "source":
@@ -239,7 +246,18 @@ func tuiPickerHint(key string) string {
 	}
 }
 
-func tuiCurrentValue(key string, st core.State) (any, bool) {
+func (m tuiModel) currentValue(key string) (any, bool) {
+	if key == wearKey {
+		// A mixed runtime/autostart state can be reconciled in either direction.
+		if m.wear.label() == "on" {
+			return true, true
+		}
+		if m.wear.label() == "off" {
+			return false, true
+		}
+		return nil, false
+	}
+	st := m.state
 	switch key {
 	case "battery":
 		if st.Battery == nil {

@@ -156,9 +156,12 @@ login on a systemd desktop, install the provided user unit from this checkout:
 ```bash
 install -Dm644 desktop/n9ctrl-wear.service ~/.config/systemd/user/n9ctrl-wear.service
 systemctl --user daemon-reload
-n9ctrl auto-pause on
-n9ctrl auto-pause status
 ```
+
+Open `n9ctrl` and select **System → Auto-pause and resume**. Press **Space**
+to toggle it, or press **Enter** to choose **On** or **Off**. Turning it on
+starts the listener immediately and at future logins. You can also use
+`n9ctrl auto-pause on` and `n9ctrl auto-pause status` from the command line.
 
 The unit looks for `n9ctrl` in `~/.local/bin`, `/usr/local/bin`, or the system
 path specified in the unit. Use `n9ctrl auto-pause off` to stop it and disable

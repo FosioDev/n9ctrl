@@ -96,6 +96,10 @@ type tuiModel struct {
 	busyLabel string
 	spinner   spinner.Model
 
+	wear        wearStatus
+	wearReadAt  time.Time
+	wearVersion uint64
+
 	status     string
 	statusKind tuiStatusKind
 	statusAt   time.Time
@@ -147,7 +151,7 @@ func newTUIModel(dev *core.N9) tuiModel {
 }
 
 func (m tuiModel) Init() tea.Cmd {
-	return tea.Batch(m.spinner.Tick, tuiTick())
+	return tea.Batch(m.spinner.Tick, tuiTick(), readWearCmd(m.wearVersion))
 }
 
 func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -165,6 +169,21 @@ func (m tuiModel) update(msg tea.Msg) (tuiModel, tea.Cmd) {
 		m.clampPickerOffset()
 		return m, nil
 
+	case wearStatusMsg:
+		if msg.version == m.wearVersion {
+			m.wear = msg.status
+			m.wearReadAt = time.Now()
+			if msg.changed {
+				m.busy = false
+				if msg.err != nil {
+					m.setStatus(msg.err.Error(), statusError)
+				} else {
+					m.setStatus("Auto-pause and resume: "+m.wear.label(), statusInfo)
+				}
+			}
+		}
+		return m, nil
+
 	case tuiTickMsg:
 		prev := m.state
 		if m.status != "" {
@@ -179,6 +198,10 @@ func (m tuiModel) update(msg tea.Msg) (tuiModel, tea.Cmd) {
 		m.state = m.currentState()
 		m.noteStateChange(prev)
 		m.clampOffset()
+		if !m.busy && !m.wearReadAt.IsZero() && time.Since(m.wearReadAt) >= 5*time.Second {
+			m.wearReadAt = time.Time{}
+			return m, tea.Batch(tuiTick(), readWearCmd(m.wearVersion))
+		}
 		return m, tuiTick()
 
 	case spinner.TickMsg:
@@ -381,7 +404,11 @@ func (m tuiModel) startPicker() (tuiModel, tea.Cmd) {
 		return m, nil
 	}
 	def, ok := knownSetting(row.key)
-	if !ok {
+	if row.key == wearKey && !m.wear.ready() {
+		m.setStatus(m.wear.hint(), statusWarning)
+		return m, nil
+	}
+	if !ok && row.key != wearKey {
 		return m, nil
 	}
 	if def.readOnly {
@@ -412,7 +439,7 @@ func (m tuiModel) startPicker() (tuiModel, tea.Cmd) {
 	}
 
 	selected := 0
-	if current, ok := tuiCurrentValue(row.key, m.state); ok {
+	if current, ok := m.currentValue(row.key); ok {
 		found := -1
 		for i, option := range options {
 			if valEqual(option.value, current) {
@@ -450,7 +477,7 @@ func (m tuiModel) applyPicker() (tuiModel, tea.Cmd) {
 		return m, nil
 	}
 	option := m.picker.options[m.picker.selected]
-	if current, ok := tuiCurrentValue(m.picker.key, m.state); ok && valEqual(option.value, current) {
+	if current, ok := m.currentValue(m.picker.key); ok && valEqual(option.value, current) {
 		m.overlay = overlayNone
 		label := tuiSettingLabels[m.picker.key]
 		if label == "" {
@@ -499,6 +526,13 @@ func (m tuiModel) toggleSelected() (tuiModel, tea.Cmd) {
 	if !ok {
 		return m, nil
 	}
+	if row.key == wearKey {
+		if !m.wear.ready() {
+			m.setStatus(m.wear.hint(), statusWarning)
+			return m, nil
+		}
+		return m.beginApply(wearKey, !m.wear.switchOn())
+	}
 	def, ok := knownSetting(row.key)
 	if !ok {
 		return m, nil
@@ -526,6 +560,13 @@ func (m tuiModel) toggleSelected() (tuiModel, tea.Cmd) {
 }
 
 func (m tuiModel) beginApply(key string, value any) (tuiModel, tea.Cmd) {
+	if key == wearKey {
+		m.overlay = overlayNone
+		m.busy = true
+		m.busyLabel = "Updating auto-pause…"
+		m.wearVersion++
+		return m, changeWearCmd(m.wearVersion, value.(bool))
+	}
 	if key == "hires" {
 		if cur, ok := m.state.Rec[key]; ok && valEqual(cur, value) {
 			m.overlay = overlayNone
